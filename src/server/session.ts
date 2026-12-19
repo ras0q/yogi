@@ -12,7 +12,15 @@ export type SessionUser = {
   display_name: string;
 };
 
-export type AppEnv = { Variables: { user: SessionUser } };
+export type AppEnv = {
+  Bindings: {
+    DB: D1Database;
+    ORIGIN: string;
+    RP_ID: string;
+    SESSION_SECRET: string;
+  };
+  Variables: { user: SessionUser };
+};
 
 export async function setSession(c: Context, userId: string): Promise<void> {
   await setSignedCookie(c, COOKIE, userId, env.sessionSecret, {

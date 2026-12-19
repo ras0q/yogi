@@ -1,23 +1,18 @@
+import { cloudflare } from "@cloudflare/vite-plugin";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
+  plugins: [cloudflare()],
   fmt: {},
   lint: {
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     options: { typeAware: true, typeCheck: true },
+    ignorePatterns: [".cloudflare/**"],
   },
-  root: "src/client",
   build: {
-    outDir: "../../dist/client",
-    emptyOutDir: true,
-  },
-  server: {
-    proxy: {
-      "/auth": "http://localhost:3000",
-      "/key-wraps": "http://localhost:3000",
-      "/entries": "http://localhost:3000",
-      "/health": "http://localhost:3000",
+    rollupOptions: {
+      input: "index.html",
     },
   },
 });

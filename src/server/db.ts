@@ -1,30 +1,28 @@
-import { sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/postgres";
-import { migrate as migrateDb } from "drizzle-orm/postgres/migrator";
-import { env } from "./env.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { drizzle } from "drizzle-orm/d1";
 
-export const db = drizzle(env.databaseUrl);
+export type Db = ReturnType<typeof drizzle>;
 
-export async function waitForDb(): Promise<void> {
-  let lastError: unknown;
-  for (let i = 0; i < 30; i++) {
-    try {
-      await db.execute(sql`select 1`);
-      return;
-    } catch (error) {
-      lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error("Database is not reachable");
+const storage = new AsyncLocalStorage<Db>();
+
+export function createDb(client: D1Database): Db {
+  return drizzle(client);
 }
 
-export async function migrate(): Promise<void> {
-  await migrateDb(db, {
-    migrationsFolder: new URL("../../drizzle", import.meta.url).pathname,
-  });
+export function runWithDb<T>(database: Db, fn: () => Promise<T>): Promise<T> {
+  return storage.run(database, fn);
 }
 
-export async function closeDb(): Promise<void> {
-  await db.$client.end();
+function currentDb(): Db {
+  const database = storage.getStore();
+  if (!database) throw new Error("Database is not available");
+  return database;
 }
+
+export const db: Db = new Proxy({} as Db, {
+  get(_target, prop) {
+    const database = currentDb();
+    const value = Reflect.get(database, prop, database);
+    return typeof value === "function" ? value.bind(database) : value;
+  },
+});

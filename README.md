@@ -5,13 +5,15 @@
 ## 起動
 
 ```bash
-docker compose up --build
+cp .dev.vars.example .dev.vars
+npm run invite
+npm run dev
 ```
 
-→ <http://localhost:3000>
+→ <http://localhost:5173>
 
 ## 招待コード発行
 
 ```bash
-docker compose exec app npm run invite -- --label friend
+npm run invite -- --label friend
 ```

@@ -1,6 +1,6 @@
-import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import * as v from "valibot";
+import { createDb, runWithDb } from "./db.ts";
 import { auth } from "./routes/auth.ts";
 import { diary } from "./routes/diary.ts";
 import type { AppEnv } from "./session.ts";
@@ -12,10 +12,11 @@ const routes = new Hono<AppEnv>()
 
 export type AppType = typeof routes;
 
-export const app = new Hono();
+export const app = new Hono<AppEnv>();
+app.use(async (c, next) => {
+  await runWithDb(createDb(c.env.DB), () => next());
+});
 app.route("/", routes);
-app.use("/*", serveStatic({ root: "./dist/client" }));
-app.get("/*", serveStatic({ path: "./dist/client/index.html" }));
 app.onError((error, c) => {
   if (v.isValiError(error) || error instanceof SyntaxError) {
     return c.json({ error: "invalid request" }, 400);

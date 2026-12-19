@@ -6,14 +6,14 @@ import {
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lte } from "drizzle-orm";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { db } from "../db.ts";
 import { env } from "../env.ts";
 import { findValidInvite } from "../invites.ts";
 import { clearSession, loadUser, setSession, type AppEnv } from "../session.ts";
-import { inviteTokens, userPasskeys, users } from "../tables.ts";
+import { inviteTokens, userPasskeys, users, webauthnChallenges } from "../tables.ts";
 
 const PRF_SALT_UTF8 = "yogi.prf.v1";
 const nonempty = v.pipe(v.string(), v.minLength(1));
@@ -55,25 +55,35 @@ type LoginChallenge = {
 
 type Challenge = RegisterChallenge | LoginChallenge;
 
-const challenges = new Map<string, Challenge>();
+async function putChallenge(challenge: string, value: Challenge): Promise<void> {
+  await db.delete(webauthnChallenges).where(lte(webauthnChallenges.expiresAt, new Date()));
+  await db.insert(webauthnChallenges).values({
+    challenge,
+    kind: value.kind,
+    inviteHash: value.kind === "register" ? value.inviteHash : null,
+    displayName: value.kind === "register" ? value.displayName : null,
+    userId: value.kind === "register" ? value.userId : null,
+    expiresAt: new Date(value.expiresAt),
+  });
+}
 
-function sweep(): void {
-  const now = Date.now();
-  for (const [key, value] of challenges) {
-    if (value.expiresAt <= now) challenges.delete(key);
+async function takeChallenge(challenge: string): Promise<Challenge | null> {
+  const [row] = await db
+    .delete(webauthnChallenges)
+    .where(eq(webauthnChallenges.challenge, challenge))
+    .returning();
+  if (!row || row.expiresAt.getTime() <= Date.now()) return null;
+  if (row.kind === "register") {
+    if (!row.inviteHash || !row.displayName || !row.userId) return null;
+    return {
+      kind: "register",
+      inviteHash: row.inviteHash,
+      displayName: row.displayName,
+      userId: row.userId,
+      expiresAt: row.expiresAt.getTime(),
+    };
   }
-}
-
-function putChallenge(challenge: string, value: Challenge): void {
-  sweep();
-  challenges.set(challenge, value);
-}
-
-function takeChallenge(challenge: string): Challenge | null {
-  sweep();
-  const value = challenges.get(challenge) ?? null;
-  if (value) challenges.delete(challenge);
-  return value;
+  return { kind: "login", expiresAt: row.expiresAt.getTime() };
 }
 
 function withPrf<T extends { challenge: string; extensions?: unknown }>(options: T): T {
@@ -127,7 +137,7 @@ export const auth = new Hono<AppEnv>()
         },
       }),
     );
-    putChallenge(options.challenge, {
+    await putChallenge(options.challenge, {
       kind: "register",
       inviteHash: invite.token_hash,
       displayName: body.display_name,
@@ -139,7 +149,7 @@ export const auth = new Hono<AppEnv>()
   .post("/auth/passkeys/register/verify", json(WebAuthnCeremonySchema), async (c) => {
     const body = c.req.valid("json");
     const challenge = challengeFromClientData(body.response.clientDataJSON);
-    const stored = takeChallenge(challenge);
+    const stored = await takeChallenge(challenge);
     if (!stored || stored.kind !== "register")
       return c.json({ error: "challenge is invalid" }, 400);
 
@@ -160,30 +170,30 @@ export const auth = new Hono<AppEnv>()
 
     const { credential } = verification.registrationInfo;
     try {
-      await db.transaction(async (tx) => {
-        const consumed = await tx
-          .update(inviteTokens)
-          .set({ usedAt: sql`now()` })
-          .where(
-            and(
-              eq(inviteTokens.tokenHash, stored.inviteHash),
-              isNull(inviteTokens.usedAt),
-              gt(inviteTokens.expiresAt, new Date()),
-            ),
-          )
-          .returning({ tokenHash: inviteTokens.tokenHash });
-        if (consumed.length === 0) throw new Error("invite token is invalid");
-        await tx.insert(users).values({
+      const consumed = await db
+        .update(inviteTokens)
+        .set({ usedAt: new Date() })
+        .where(
+          and(
+            eq(inviteTokens.tokenHash, stored.inviteHash),
+            isNull(inviteTokens.usedAt),
+            gt(inviteTokens.expiresAt, new Date()),
+          ),
+        )
+        .returning({ tokenHash: inviteTokens.tokenHash });
+      if (consumed.length === 0) throw new Error("invite token is invalid");
+      await db.batch([
+        db.insert(users).values({
           id: stored.userId,
           displayName: stored.displayName,
-        });
-        await tx.insert(userPasskeys).values({
+        }),
+        db.insert(userPasskeys).values({
           credId: Buffer.from(isoBase64URL.toBuffer(credential.id)),
           userId: stored.userId,
           publicKey: Buffer.from(credential.publicKey),
           signCount: credential.counter,
-        });
-      });
+        }),
+      ]);
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : "registration failed" }, 400);
     }
@@ -198,7 +208,7 @@ export const auth = new Hono<AppEnv>()
         userVerification: "required",
       }),
     );
-    putChallenge(options.challenge, {
+    await putChallenge(options.challenge, {
       kind: "login",
       expiresAt: Date.now() + 5 * 60 * 1000,
     });
@@ -207,7 +217,7 @@ export const auth = new Hono<AppEnv>()
   .post("/auth/passkeys/login/verify", json(LoginVerifySchema), async (c) => {
     const body = c.req.valid("json");
     const challenge = challengeFromClientData(body.response.clientDataJSON);
-    const stored = takeChallenge(challenge);
+    const stored = await takeChallenge(challenge);
     if (!stored || stored.kind !== "login") return c.json({ error: "challenge is invalid" }, 400);
 
     const credId = Buffer.from(isoBase64URL.toBuffer(body.id));

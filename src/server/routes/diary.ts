@@ -1,5 +1,5 @@
 import { sValidator } from "@hono/standard-validator";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { db } from "../db.ts";
@@ -79,31 +79,32 @@ export const diary = new Hono<AppEnv>()
   .post("/key-wraps", requireUser, json(SaveWrapsSchema), async (c) => {
     const user = c.get("user");
     const body = c.req.valid("json");
-    await db.transaction(async (tx) => {
-      for (const item of body.wraps) {
-        const wrapId = crypto.randomUUID();
-        await tx
-          .insert(userKeyWraps)
-          .values({
+    const writes = body.wraps.map((item) => {
+      const wrapId = crypto.randomUUID();
+      return db
+        .insert(userKeyWraps)
+        .values({
+          wrapId,
+          userId: user.id,
+          wrapKind: item.wrap_kind,
+          wrapSalt: item.wrap_salt,
+          wrapIv: item.wrap_iv,
+          wrappedKek: item.wrapped_kek,
+        })
+        .onConflictDoUpdate({
+          target: [userKeyWraps.userId, userKeyWraps.wrapKind],
+          set: {
             wrapId,
-            userId: user.id,
-            wrapKind: item.wrap_kind,
             wrapSalt: item.wrap_salt,
             wrapIv: item.wrap_iv,
             wrappedKek: item.wrapped_kek,
-          })
-          .onConflictDoUpdate({
-            target: [userKeyWraps.userId, userKeyWraps.wrapKind],
-            set: {
-              wrapId,
-              wrapSalt: item.wrap_salt,
-              wrapIv: item.wrap_iv,
-              wrappedKek: item.wrapped_kek,
-              createdAt: sql`now()`,
-            },
-          });
-      }
+            createdAt: new Date(),
+          },
+        });
     });
+    const [first, ...rest] = writes;
+    if (!first) throw new Error("wraps are required");
+    await db.batch([first, ...rest]);
     return c.json({ ok: true });
   })
   .get("/entries", requireUser, async (c) => {
