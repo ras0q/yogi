@@ -1,0 +1,33 @@
+{
+  "name": "yogi",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "check": "vp check",
+    "start": "vpx src/server/index.ts",
+    "invite": "vpx scripts/invite.ts",
+    "db:generate": "drizzle-kit generate",
+    "knip": "knip"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "@hono/standard-validator": "^0.4.2",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
+    "drizzle-orm": "^1.0.0-rc.6",
+    "hono": "^5.0.3",
+    "valibot": "^1.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "drizzle-kit": "^1.0.0-rc.6",
+    "knip": "^6.57.0",
+    "typescript": "^7.1.2",
+    "vite-plus": "1.11.1"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001"
+  }
+}
